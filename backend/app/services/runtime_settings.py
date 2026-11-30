@@ -16,6 +16,7 @@ def public_settings(settings: Settings) -> dict:
         {
             "llm_api_key_configured": bool(settings.llm_api_key.get_secret_value()),
             "dashscope_api_key_configured": bool(settings.dashscope_api_key.get_secret_value()),
+            "zhipu_api_key_configured": bool(settings.zhipu_api_key.get_secret_value()),
             "dashscope_workspace_configured": bool(settings.dashscope_workspace_id),
             "runtime_override_active": runtime_settings_path(settings.data_dir).exists(),
         }
@@ -35,6 +36,7 @@ def save_runtime_settings(settings: Settings, changes: dict) -> Settings:
     for key, clear_key in (
         ("llm_api_key", "clear_llm_api_key"),
         ("dashscope_api_key", "clear_dashscope_api_key"),
+        ("zhipu_api_key", "clear_zhipu_api_key"),
         ("dashscope_workspace_id", "clear_dashscope_workspace_id"),
     ):
         value = changes.get(key)

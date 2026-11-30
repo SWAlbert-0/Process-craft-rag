@@ -30,16 +30,18 @@ class SettingsUpdate(BaseModel):
     llm_timeout_seconds: float | None = Field(default=None, gt=0, le=300)
     model_max_retries: int | None = Field(default=None, ge=0, le=4)
     llm_max_output_tokens: int | None = Field(default=None, ge=1024, le=32000)
-    embedding_provider: str | None = Field(default=None, max_length=40)
+    embedding_provider: Literal["dashscope", "zhipu"] | None = None
     embedding_model: str | None = Field(default=None, max_length=200)
     embedding_dimensions: int | None = Field(default=None, ge=128, le=4096)
     embedding_batch_size: int | None = Field(default=None, ge=1, le=10)
+    zhipu_api_key: str | None = Field(default=None, max_length=1000)
+    clear_zhipu_api_key: bool = False
     dashscope_api_key: str | None = Field(default=None, max_length=1000)
     clear_dashscope_api_key: bool = False
     dashscope_workspace_id: str | None = Field(default=None, max_length=200)
     clear_dashscope_workspace_id: bool = False
     dashscope_region: str | None = Field(default=None, max_length=40)
-    rerank_provider: str | None = Field(default=None, max_length=40)
+    rerank_provider: Literal["dashscope", "zhipu"] | None = None
     rerank_model: str | None = Field(default=None, max_length=200)
     chunk_target_chars: int | None = Field(default=None, ge=128, le=4000)
     chunk_overlap_chars: int | None = Field(default=None, ge=0, le=1000)
@@ -63,6 +65,13 @@ def validated_changes(settings: Settings, payload: SettingsUpdate) -> dict:
     merged.update({key: value for key, value in changes.items() if value is not None})
     if not merged["llm_base_url"].startswith(("http://", "https://")):
         raise AppError(422, "VALIDATION_ERROR", "LLM Base URL 必须使用 HTTP 或 HTTPS")
+    if merged["embedding_provider"] == "zhipu" and merged["embedding_dimensions"] not in {
+        256,
+        512,
+        1024,
+        2048,
+    }:
+        raise AppError(422, "VALIDATION_ERROR", "智谱 Embedding 维度仅支持 256、512、1024 或 2048")
     if merged["chunk_target_chars"] <= merged["chunk_overlap_chars"]:
         raise AppError(422, "VALIDATION_ERROR", "分块目标长度必须大于重叠长度")
     if merged["chunk_min_chars"] > merged["chunk_target_chars"]:
@@ -87,6 +96,53 @@ def update_settings(payload: SettingsUpdate, settings: Settings = Depends(get_se
 @router.delete("")
 def delete_runtime_settings(settings: Settings = Depends(get_settings)) -> dict:
     return public_settings(reset_runtime_settings(settings))
+
+
+@router.get("/embedding-models")
+async def list_embedding_models(
+    provider: Literal["dashscope", "zhipu"],
+    region: Literal["cn-beijing", "international"] | None = None,
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    selected = settings.model_copy(
+        update={
+            "embedding_provider": provider,
+            "dashscope_region": region or settings.dashscope_region,
+        }
+    )
+    try:
+        client = EmbeddingClient(selected)
+        try:
+            result = await client.list_models()
+        finally:
+            await client.close()
+    except ModelServiceError as exc:
+        raise AppError(502, "MODEL_UNAVAILABLE", str(exc)) from exc
+    return {"provider": provider, "models": result.models, "source": result.source}
+
+
+@router.get("/rerank-models")
+async def list_rerank_models(
+    provider: Literal["dashscope", "zhipu"],
+    region: Literal["cn-beijing", "international"] | None = None,
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    selected = settings.model_copy(
+        update={
+            "embedding_provider": provider,
+            "rerank_provider": provider,
+            "dashscope_region": region or settings.dashscope_region,
+        }
+    )
+    try:
+        client = EmbeddingClient(selected)
+        try:
+            result = await client.list_models("rerank")
+        finally:
+            await client.close()
+    except ModelServiceError as exc:
+        raise AppError(502, "MODEL_UNAVAILABLE", str(exc)) from exc
+    return {"provider": provider, "models": result.models, "source": result.source}
 
 
 @router.post("/test")

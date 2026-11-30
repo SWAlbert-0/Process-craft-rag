@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import {
+  getEmbeddingModels,
+  getRerankModels,
   getSettings,
   resetSettings as resetSettingsRequest,
   saveSettings,
   testConnection,
 } from './api'
-import type { RuntimeSettings, SettingsUpdate } from './types'
+import type { EditableSettings, RuntimeSettings, SettingsUpdate } from './types'
 
 type ServiceName = 'llm' | 'embedding' | 'rerank'
 type TestState = { kind: 'idle' | 'testing' | 'success' | 'error'; text: string }
@@ -15,7 +17,7 @@ const loading = ref(true)
 const saving = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
-const form = ref({
+const form = ref<EditableSettings>({
   llm_provider: 'deepseek',
   llm_base_url: 'https://api.deepseek.com',
   llm_model: 'deepseek-flash',
@@ -43,15 +45,18 @@ const form = ref({
 const flags = ref({
   llm_api_key_configured: false,
   dashscope_api_key_configured: false,
+  zhipu_api_key_configured: false,
   dashscope_workspace_configured: false,
   runtime_override_active: false,
 })
 const secrets = reactive({
   llm_api_key: '',
   dashscope_api_key: '',
+  zhipu_api_key: '',
   dashscope_workspace_id: '',
   clear_llm_api_key: false,
   clear_dashscope_api_key: false,
+  clear_zhipu_api_key: false,
   clear_dashscope_workspace_id: false,
 })
 const tests = reactive<Record<ServiceName, TestState>>({
@@ -59,11 +64,27 @@ const tests = reactive<Record<ServiceName, TestState>>({
   embedding: { kind: 'idle', text: '' },
   rerank: { kind: 'idle', text: '' },
 })
+const embeddingModels = ref<string[]>([])
+const fetchingEmbeddingModels = ref(false)
+const embeddingModelsState = ref<TestState>({ kind: 'idle', text: '' })
+const embeddingModelOptions = computed(() => [
+  ...new Set([form.value.embedding_model, ...embeddingModels.value].filter(Boolean)),
+])
+const rerankModels = ref<string[]>([])
+const fetchingRerankModels = ref(false)
+const rerankModelsState = ref<TestState>({ kind: 'idle', text: '' })
+const rerankModelOptions = computed(() => [
+  ...new Set([form.value.rerank_model, ...rerankModels.value].filter(Boolean)),
+])
+const usesDashscope = computed(
+  () => form.value.embedding_provider === 'dashscope' || form.value.rerank_provider === 'dashscope',
+)
 
 function applySettings(settings: RuntimeSettings) {
   const {
     llm_api_key_configured,
     dashscope_api_key_configured,
+    zhipu_api_key_configured,
     dashscope_workspace_configured,
     runtime_override_active,
     ...values
@@ -72,15 +93,22 @@ function applySettings(settings: RuntimeSettings) {
   flags.value = {
     llm_api_key_configured,
     dashscope_api_key_configured,
+    zhipu_api_key_configured,
     dashscope_workspace_configured,
     runtime_override_active,
   }
   secrets.llm_api_key = ''
   secrets.dashscope_api_key = ''
+  secrets.zhipu_api_key = ''
   secrets.dashscope_workspace_id = ''
   secrets.clear_llm_api_key = false
   secrets.clear_dashscope_api_key = false
+  secrets.clear_zhipu_api_key = false
   secrets.clear_dashscope_workspace_id = false
+  embeddingModels.value = []
+  embeddingModelsState.value = { kind: 'idle', text: '' }
+  rerankModels.value = []
+  rerankModelsState.value = { kind: 'idle', text: '' }
 }
 
 function applyProviderPreset() {
@@ -94,6 +122,94 @@ function applyProviderPreset() {
   if (preset) {
     form.value.llm_base_url = preset.url
     form.value.llm_model = preset.model
+  }
+}
+
+function applyEmbeddingProviderPreset() {
+  if (form.value.embedding_provider === 'zhipu') {
+    form.value.embedding_model = 'embedding-3'
+    form.value.embedding_dimensions = 1024
+  } else {
+    form.value.embedding_model = 'text-embedding-v4'
+    form.value.embedding_dimensions = 1024
+  }
+  embeddingModels.value = []
+  embeddingModelsState.value = { kind: 'idle', text: '' }
+  tests.embedding = { kind: 'idle', text: '' }
+}
+
+async function fetchEmbeddingModels() {
+  embeddingModels.value = []
+  const keyConfigured = form.value.embedding_provider === 'zhipu'
+    ? flags.value.zhipu_api_key_configured
+    : flags.value.dashscope_api_key_configured
+  if (!keyConfigured) {
+    embeddingModelsState.value = {
+      kind: 'error',
+      text: '请先填写对应服务商的 API Key 并保存，再获取模型。',
+    }
+    return
+  }
+
+  fetchingEmbeddingModels.value = true
+  embeddingModelsState.value = { kind: 'testing', text: '正在从服务商获取最新模型列表' }
+  try {
+    const result = await getEmbeddingModels(form.value.embedding_provider, form.value.dashscope_region)
+    embeddingModels.value = result.models
+    embeddingModelsState.value = {
+      kind: 'success',
+      text: result.source === 'documentation'
+        ? `智谱目录未列出嵌入模型，已加载 ${result.models.length} 个官方文档支持模型`
+        : `已从服务商获取 ${result.models.length} 个嵌入模型`,
+    }
+  } catch (error) {
+    embeddingModelsState.value = {
+      kind: 'error',
+      text: error instanceof Error ? error.message : '模型列表获取失败',
+    }
+  } finally {
+    fetchingEmbeddingModels.value = false
+  }
+}
+
+function applyRerankProviderPreset() {
+  form.value.rerank_model = form.value.rerank_provider === 'zhipu' ? 'rerank' : 'qwen3-rerank'
+  rerankModels.value = []
+  rerankModelsState.value = { kind: 'idle', text: '' }
+  tests.rerank = { kind: 'idle', text: '' }
+}
+
+async function fetchRerankModels() {
+  rerankModels.value = []
+  const keyConfigured = form.value.rerank_provider === 'zhipu'
+    ? flags.value.zhipu_api_key_configured
+    : flags.value.dashscope_api_key_configured
+  if (!keyConfigured) {
+    rerankModelsState.value = {
+      kind: 'error',
+      text: '请先填写对应服务商的 API Key 并保存，再获取模型。',
+    }
+    return
+  }
+
+  fetchingRerankModels.value = true
+  rerankModelsState.value = { kind: 'testing', text: '正在从服务商获取最新模型列表' }
+  try {
+    const result = await getRerankModels(form.value.rerank_provider, form.value.dashscope_region)
+    rerankModels.value = result.models
+    rerankModelsState.value = {
+      kind: 'success',
+      text: result.source === 'documentation'
+        ? `智谱目录未列出重排模型，已加载 ${result.models.length} 个官方文档支持模型`
+        : `已从服务商获取 ${result.models.length} 个重排模型`,
+    }
+  } catch (error) {
+    rerankModelsState.value = {
+      kind: 'error',
+      text: error instanceof Error ? error.message : '模型列表获取失败',
+    }
+  } finally {
+    fetchingRerankModels.value = false
   }
 }
 
@@ -118,10 +234,12 @@ async function save() {
       ...form.value,
       clear_llm_api_key: secrets.clear_llm_api_key,
       clear_dashscope_api_key: secrets.clear_dashscope_api_key,
+      clear_zhipu_api_key: secrets.clear_zhipu_api_key,
       clear_dashscope_workspace_id: secrets.clear_dashscope_workspace_id,
     }
     if (secrets.llm_api_key.trim()) payload.llm_api_key = secrets.llm_api_key.trim()
     if (secrets.dashscope_api_key.trim()) payload.dashscope_api_key = secrets.dashscope_api_key.trim()
+    if (secrets.zhipu_api_key.trim()) payload.zhipu_api_key = secrets.zhipu_api_key.trim()
     if (secrets.dashscope_workspace_id.trim()) {
       payload.dashscope_workspace_id = secrets.dashscope_workspace_id.trim()
     }
@@ -231,34 +349,111 @@ onMounted(load)
           <section class="settings-card">
             <div class="settings-card-heading">
               <div class="settings-icon">R</div>
-              <div><h2>嵌入与重排序</h2><p>阿里云百炼模型 API；嵌入与生成服务相互独立。</p></div>
+              <div><h2>嵌入与重排序</h2><p>两项能力均可独立选择阿里云百炼或智谱，同服务商共用已保存密钥。</p></div>
             </div>
-            <div class="settings-grid two-columns">
-              <label class="setting-field"><span>服务地域</span><select v-model="form.dashscope_region" class="setting-input"><option value="cn-beijing">北京（cn-beijing）</option><option value="international">国际地域</option></select></label>
+            <div class="model-subsection">
+              <div class="model-subsection-heading">
+                <div><h3>文本嵌入</h3><p>模型或维度变化需要重建向量索引。</p></div>
+                <div class="model-actions">
+                  <button class="test-button" :disabled="fetchingEmbeddingModels" @click="fetchEmbeddingModels">{{ fetchingEmbeddingModels ? '获取中…' : '获取模型' }}</button>
+                  <button class="test-button" :disabled="tests.embedding.kind === 'testing'" @click="runTest('embedding')">测试嵌入</button>
+                </div>
+              </div>
+              <p v-if="embeddingModelsState.text" class="test-result" :class="`is-${embeddingModelsState.kind}`">{{ embeddingModelsState.text }}</p>
+              <p v-if="tests.embedding.text" class="test-result" :class="`is-${tests.embedding.kind}`">{{ tests.embedding.text }}</p>
+              <div class="settings-grid two-columns">
+                <label class="setting-field">
+                  <span>嵌入服务商</span>
+                  <select v-model="form.embedding_provider" class="setting-input" @change="applyEmbeddingProviderPreset">
+                    <option value="dashscope">阿里云百炼</option>
+                    <option value="zhipu">智谱 AI</option>
+                  </select>
+                  <small>{{ form.embedding_provider === 'zhipu' ? '使用智谱开放平台 Embedding API。' : '使用百炼 OpenAI 兼容 Embedding API。' }}</small>
+                </label>
+                <label class="setting-field">
+                  <span>嵌入模型</span>
+                  <select v-model="form.embedding_model" class="setting-input mono-input">
+                    <option v-for="model in embeddingModelOptions" :key="model" :value="model">
+                      {{ model }}{{ embeddingModels.length && !embeddingModels.includes(model) ? '（当前配置）' : '' }}
+                    </option>
+                  </select>
+                  <small>点击“获取模型”读取可用列表；智谱目录缺少该能力时使用官方文档支持列表。</small>
+                </label>
+                <label v-if="form.embedding_provider === 'zhipu'" class="setting-field secret-field">
+                  <span>智谱 API Key <em v-if="flags.zhipu_api_key_configured">已配置</em></span>
+                  <input v-model="secrets.zhipu_api_key" type="password" class="setting-input mono-input" autocomplete="off" :placeholder="flags.zhipu_api_key_configured ? '留空保持现有密钥不变' : '输入智谱开放平台 API Key'" />
+                  <small>在<a href="https://bigmodel.cn/usercenter/proj-mgmt/apikeys" target="_blank" rel="noopener noreferrer">智谱开放平台</a>创建；保存后可获取模型。</small>
+                  <label v-if="flags.zhipu_api_key_configured" class="clear-secret"><input v-model="secrets.clear_zhipu_api_key" type="checkbox" />清除已保存密钥</label>
+                </label>
+                <label v-else class="setting-field secret-field">
+                  <span>百炼 API Key <em v-if="flags.dashscope_api_key_configured">已配置</em></span>
+                  <input v-model="secrets.dashscope_api_key" type="password" class="setting-input mono-input" autocomplete="off" :placeholder="flags.dashscope_api_key_configured ? '留空保持现有密钥不变' : '输入百炼 API Key'" />
+                  <small>保存后可获取模型；与百炼重排共用该密钥。</small>
+                  <label v-if="flags.dashscope_api_key_configured" class="clear-secret"><input v-model="secrets.clear_dashscope_api_key" type="checkbox" />清除已保存密钥</label>
+                </label>
+                <label class="setting-field">
+                  <span>向量维度</span>
+                  <select v-if="form.embedding_provider === 'zhipu'" v-model.number="form.embedding_dimensions" class="setting-input">
+                    <option :value="256">256</option>
+                    <option :value="512">512</option>
+                    <option :value="1024">1024</option>
+                    <option :value="2048">2048</option>
+                  </select>
+                  <input v-else v-model.number="form.embedding_dimensions" type="number" min="128" max="4096" class="setting-input" />
+                  <small v-if="form.embedding_provider === 'zhipu'">embedding-3 支持的输出维度。</small>
+                </label>
+                <label class="setting-field"><span>批大小</span><input v-model.number="form.embedding_batch_size" type="number" min="1" max="10" class="setting-input" /></label>
+              </div>
+            </div>
+            <div class="model-subsection">
+              <div class="model-subsection-heading">
+                <div><h3>重排序</h3><p>对融合后的候选重新估计相关性。</p></div>
+                <div class="model-actions">
+                  <button class="test-button" :disabled="fetchingRerankModels" @click="fetchRerankModels">{{ fetchingRerankModels ? '获取中…' : '获取模型' }}</button>
+                  <button class="test-button" :disabled="tests.rerank.kind === 'testing'" @click="runTest('rerank')">测试重排序</button>
+                </div>
+              </div>
+              <p v-if="rerankModelsState.text" class="test-result" :class="`is-${rerankModelsState.kind}`">{{ rerankModelsState.text }}</p>
+              <p v-if="tests.rerank.text" class="test-result" :class="`is-${tests.rerank.kind}`">{{ tests.rerank.text }}</p>
+              <div class="settings-grid two-columns">
+                <label class="setting-field">
+                  <span>重排服务商</span>
+                  <select v-model="form.rerank_provider" class="setting-input" @change="applyRerankProviderPreset">
+                    <option value="dashscope">阿里云百炼</option>
+                    <option value="zhipu">智谱 AI</option>
+                  </select>
+                  <small>{{ form.rerank_provider === 'zhipu' ? '使用智谱开放平台 Rerank API。' : '使用百炼文本重排序 API。' }}</small>
+                </label>
+                <label class="setting-field">
+                  <span>重排模型</span>
+                  <select v-model="form.rerank_model" class="setting-input mono-input">
+                    <option v-for="model in rerankModelOptions" :key="model" :value="model">
+                      {{ model }}{{ rerankModels.length && !rerankModels.includes(model) ? '（当前配置）' : '' }}
+                    </option>
+                  </select>
+                  <small>点击“获取模型”读取可用列表；智谱目录缺少该能力时使用官方文档支持列表。</small>
+                </label>
+                <label v-if="form.rerank_provider === 'zhipu'" class="setting-field secret-field">
+                  <span>智谱 API Key <em v-if="flags.zhipu_api_key_configured">已配置</em></span>
+                  <input v-model="secrets.zhipu_api_key" type="password" class="setting-input mono-input" autocomplete="off" :placeholder="flags.zhipu_api_key_configured ? '留空保持现有密钥不变' : '输入智谱开放平台 API Key'" />
+                  <small>与智谱嵌入共用该密钥；保存后可获取模型。</small>
+                  <label v-if="flags.zhipu_api_key_configured" class="clear-secret"><input v-model="secrets.clear_zhipu_api_key" type="checkbox" />清除已保存密钥</label>
+                </label>
+                <label v-else class="setting-field secret-field">
+                  <span>百炼 API Key <em v-if="flags.dashscope_api_key_configured">已配置</em></span>
+                  <input v-model="secrets.dashscope_api_key" type="password" class="setting-input mono-input" autocomplete="off" :placeholder="flags.dashscope_api_key_configured ? '留空保持现有密钥不变' : '输入百炼 API Key'" />
+                  <small>与百炼嵌入共用该密钥；保存后可获取模型。</small>
+                  <label v-if="flags.dashscope_api_key_configured" class="clear-secret"><input v-model="secrets.clear_dashscope_api_key" type="checkbox" />清除已保存密钥</label>
+                </label>
+              </div>
+            </div>
+            <div v-if="usesDashscope" class="model-subsection settings-grid two-columns">
+              <label class="setting-field"><span>百炼服务地域</span><select v-model="form.dashscope_region" class="setting-input"><option value="cn-beijing">北京（cn-beijing）</option><option value="international">国际地域</option></select></label>
               <label class="setting-field secret-field">
                 <span>Workspace ID <em v-if="flags.dashscope_workspace_configured">已配置</em></span>
                 <input v-model="secrets.dashscope_workspace_id" type="password" class="setting-input mono-input" autocomplete="off" :placeholder="flags.dashscope_workspace_configured ? '留空保持不变' : '可选'" />
                 <label v-if="flags.dashscope_workspace_configured" class="clear-secret"><input v-model="secrets.clear_dashscope_workspace_id" type="checkbox" />清除 Workspace ID</label>
               </label>
-              <label class="setting-field full-width secret-field">
-                <span>百炼 API Key <em v-if="flags.dashscope_api_key_configured">已配置</em></span>
-                <input v-model="secrets.dashscope_api_key" type="password" class="setting-input mono-input" autocomplete="off" :placeholder="flags.dashscope_api_key_configured ? '留空保持现有密钥不变' : '输入百炼 API Key'" />
-                <label v-if="flags.dashscope_api_key_configured" class="clear-secret"><input v-model="secrets.clear_dashscope_api_key" type="checkbox" />清除已保存密钥</label>
-              </label>
-            </div>
-            <div class="model-subsection">
-              <div class="model-subsection-heading"><div><h3>文本嵌入</h3><p>模型或维度变化需要重建向量索引。</p></div><button class="test-button" :disabled="tests.embedding.kind === 'testing'" @click="runTest('embedding')">测试嵌入</button></div>
-              <p v-if="tests.embedding.text" class="test-result" :class="`is-${tests.embedding.kind}`">{{ tests.embedding.text }}</p>
-              <div class="settings-grid three-columns">
-                <label class="setting-field"><span>嵌入模型</span><input v-model.trim="form.embedding_model" class="setting-input mono-input" /></label>
-                <label class="setting-field"><span>向量维度</span><input v-model.number="form.embedding_dimensions" type="number" min="128" max="4096" class="setting-input" /></label>
-                <label class="setting-field"><span>批大小</span><input v-model.number="form.embedding_batch_size" type="number" min="1" max="10" class="setting-input" /></label>
-              </div>
-            </div>
-            <div class="model-subsection">
-              <div class="model-subsection-heading"><div><h3>重排序</h3><p>对融合后的候选重新估计相关性。</p></div><button class="test-button" :disabled="tests.rerank.kind === 'testing'" @click="runTest('rerank')">测试重排序</button></div>
-              <p v-if="tests.rerank.text" class="test-result" :class="`is-${tests.rerank.kind}`">{{ tests.rerank.text }}</p>
-              <label class="setting-field"><span>重排模型</span><input v-model.trim="form.rerank_model" class="setting-input mono-input" /></label>
             </div>
           </section>
 
@@ -470,6 +665,12 @@ onMounted(load)
   color: var(--accent);
 }
 
+.model-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
 .test-result {
   margin: -12px 0 18px 49px;
   font-size: 11px;
@@ -545,6 +746,15 @@ onMounted(load)
 
 .secret-field {
   position: relative;
+}
+
+.setting-field small a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.setting-field small a:hover {
+  text-decoration: underline;
 }
 
 .clear-secret {
@@ -650,6 +860,14 @@ onMounted(load)
 
   .settings-card-heading .test-button {
     margin-left: 49px;
+  }
+
+  .model-subsection-heading {
+    flex-wrap: wrap;
+  }
+
+  .model-actions {
+    width: 100%;
   }
 
   .two-columns,

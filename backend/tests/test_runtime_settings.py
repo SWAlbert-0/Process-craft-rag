@@ -42,3 +42,30 @@ def test_runtime_settings_preserve_new_values_on_save(tmp_path) -> None:
     assert updated.dense_top_k == 35
     assert updated.sparse_top_k == 20
     assert updated.llm_model == settings.llm_model
+
+
+def test_runtime_settings_zhipu_secret_round_trip(tmp_path) -> None:
+    settings = Settings(data_dir=tmp_path)
+    settings.ensure_directories()
+    updated = save_runtime_settings(
+        settings,
+        {
+            "embedding_provider": "zhipu",
+            "embedding_model": "embedding-3",
+            "zhipu_api_key": "zhipu-runtime-secret",
+        },
+    )
+
+    payload = public_settings(updated)
+    assert payload["embedding_provider"] == "zhipu"
+    assert payload["zhipu_api_key_configured"] is True
+    assert "zhipu-runtime-secret" not in json.dumps(payload)
+    assert "zhipu_api_key" not in payload
+
+    reloaded = Settings(data_dir=tmp_path)
+    assert reloaded.embedding_base_url == "https://open.bigmodel.cn/api/paas/v4"
+    assert reloaded.zhipu_api_key.get_secret_value() == "zhipu-runtime-secret"
+
+    cleared = save_runtime_settings(reloaded, {"clear_zhipu_api_key": True})
+    assert cleared.zhipu_api_key.get_secret_value() == ""
+    assert public_settings(cleared)["zhipu_api_key_configured"] is False

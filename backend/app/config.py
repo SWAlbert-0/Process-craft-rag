@@ -32,7 +32,9 @@ RUNTIME_PUBLIC_FIELDS = frozenset(
         "rerank_min_score",
     }
 )
-RUNTIME_SECRET_FIELDS = frozenset({"llm_api_key", "dashscope_api_key", "dashscope_workspace_id"})
+RUNTIME_SECRET_FIELDS = frozenset(
+    {"llm_api_key", "dashscope_api_key", "dashscope_workspace_id", "zhipu_api_key"}
+)
 
 
 def runtime_settings_path(data_dir: Path) -> Path:
@@ -89,6 +91,7 @@ class Settings(BaseSettings):
     dashscope_workspace_id: str = ""
     dashscope_region: str = "cn-beijing"
     dashscope_api_key: SecretStr = SecretStr("")
+    zhipu_api_key: SecretStr = SecretStr("")
 
     parser_version: str = "pymupdf-pages-v1"
     chunking_version: str = "paragraph-recursive-v1"
@@ -132,10 +135,14 @@ class Settings(BaseSettings):
 
     @property
     def embedding_base_url(self) -> str:
+        if self.embedding_provider == "zhipu":
+            return "https://open.bigmodel.cn/api/paas/v4"
         return f"{self.dashscope_host}/compatible-mode/v1"
 
     @property
     def rerank_url(self) -> str:
+        if self.rerank_provider == "zhipu":
+            return "https://open.bigmodel.cn/api/paas/v4/rerank"
         return f"{self.dashscope_host}/api/v1/services/rerank/text-rerank/text-rerank"
 
     def ensure_directories(self) -> None:
