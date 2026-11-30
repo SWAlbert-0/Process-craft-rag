@@ -9,8 +9,8 @@
 **I1 核心链路已实现并完成真实样例验收。** 使用 69 页 NIST AMS 400-1 建立了 250 个分块的不可变快照，SQLite、Qdrant 和 BM25 的 chunk ID 完全一致。系统已支持：
 
 - PDF 导入、后台处理、状态查询和原文下载；失败记录可重试或删除；
-- 服务端设置页：模型、密钥、嵌入/重排和检索参数，支持真实连接测试与恢复环境默认；
-- 稠密检索、BM25、RRF 融合、百炼重排序和上下文预算控制；
+- 服务端设置页：模型、密钥、百炼/智谱嵌入与重排、检索参数，支持真实连接测试与恢复环境默认；
+- 稠密检索、BM25、RRF 融合、百炼/智谱重排序和上下文预算控制；
 - DeepSeek 非流式知识问答与结构化加工指令草案；
 - 引用白名单、物理页码、原文快照和 PDF 对应页链接；
 - Vue 3 最小工作台、固定 8 题评估脚本和 I1 验收报告。
@@ -48,18 +48,19 @@ docker compose stop                # 停止全部服务，保留数据卷
 
 ### 模型 API 获取与配置
 
-本项目默认使用 DeepSeek 生成、阿里云百炼文本嵌入和重排序。嵌入与重排可以共用同一个、且与地域匹配的百炼 API Key。
+本项目默认使用 DeepSeek 生成、阿里云百炼文本嵌入和重排序。嵌入与重排可分别选择百炼或智谱；同服务商共用已保存密钥，不同服务商分别配置。百炼 API Key 必须与所选地域匹配。
 
 | 用途 | 获取入口 | 本项目默认值 |
 | --- | --- | --- |
 | DeepSeek 生成模型 | [DeepSeek API Keys](https://platform.deepseek.com/api_keys) | `LLM_MODEL=deepseek-flash` |
 | 百炼嵌入与重排 | [百炼控制台](https://bailian.console.aliyun.com/cn-beijing#/home) → API Key；[官方获取与配置指南](https://help.aliyun.com/zh/model-studio/get-api-key) | `EMBEDDING_MODEL=text-embedding-v4`，`RERANK_MODEL=qwen3-rerank` |
+| 智谱嵌入与重排（可选） | [智谱 API Keys](https://bigmodel.cn/usercenter/proj-mgmt/apikeys)；[文本嵌入 API](https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E6%96%87%E6%9C%AC%E5%B5%8C%E5%85%A5) | `EMBEDDING_PROVIDER=zhipu`，`EMBEDDING_MODEL=embedding-3`；`RERANK_PROVIDER=zhipu`，`RERANK_MODEL=rerank` |
 | 嵌入接口说明 | [百炼文本嵌入 API](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) | 北京地域 Base URL：`https://dashscope.aliyuncs.com/compatible-mode/v1` |
 | 重排接口说明 | [百炼文本重排序 API](https://help.aliyun.com/zh/model-studio/text-rerank-api) | 由后端按地域生成独立重排地址 |
 
 获取百炼密钥时，在控制台选择**华北2（北京）**并创建或复制 API Key；新版密钥可能只在创建时完整显示一次，应立即保存。API Key 按地域隔离，不能跨地域混用；如使用其他地域，必须同时在设置页修改服务地域。
 
-推荐使用页面配置：打开 http://localhost:8080 → **设置** → **嵌入与重排序**，填写百炼 API Key，Workspace ID 按所属业务空间填写，保存后点击“测试嵌入”和“测试重排序”。
+推荐使用页面配置：打开 http://localhost:8080 → **设置** → **嵌入与重排序**。文本嵌入和重排序可独立选择服务商；使用百炼时填写百炼 API Key，Workspace ID 按所属业务空间填写，使用智谱时填写智谱 API Key。仅当两项都选择智谱时，百炼地域与 Workspace ID 才隐藏。保存对应密钥后，分别点击“获取模型”并选择模型，再执行连接测试。列表优先来自服务商实时接口；智谱 `/models` 未列出嵌入或重排模型时，页面会明确标注并使用官方文档支持列表。切换嵌入服务商、模型或维度后必须重建向量索引。
 
 也可以通过 `.env` 提供初始值：
 
@@ -68,10 +69,25 @@ LLM_API_KEY=<你的 DeepSeek API Key>
 DASHSCOPE_API_KEY=<你的百炼 API Key>
 DASHSCOPE_WORKSPACE_ID=
 DASHSCOPE_REGION=cn-beijing
+EMBEDDING_PROVIDER=dashscope
 EMBEDDING_MODEL=text-embedding-v4
 EMBEDDING_DIMENSIONS=1024
+RERANK_PROVIDER=dashscope
 RERANK_MODEL=qwen3-rerank
 ```
+
+例如，同时使用智谱嵌入与重排时，将环境默认值改为：
+
+```dotenv
+EMBEDDING_PROVIDER=zhipu
+EMBEDDING_MODEL=embedding-3
+EMBEDDING_DIMENSIONS=1024
+RERANK_PROVIDER=zhipu
+RERANK_MODEL=rerank
+ZHIPU_API_KEY=<你的智谱 API Key>
+```
+
+若仅其中一项使用智谱，另一项仍保留百炼配置和 `DASHSCOPE_API_KEY`。
 
 `.env` 只用于首次提供环境默认值；在设置页保存后，以服务端运行时配置为准。不要把真实密钥写入 README、前端源码或 Git。
 

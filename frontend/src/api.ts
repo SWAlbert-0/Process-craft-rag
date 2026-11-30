@@ -71,6 +71,24 @@ export async function resetSettings(): Promise<RuntimeSettings> {
   return request('/settings', { method: 'DELETE' })
 }
 
+export async function getEmbeddingModels(
+  provider: 'dashscope' | 'zhipu',
+  region: string,
+): Promise<{ provider: string; models: string[]; source: 'api' | 'documentation' }> {
+  const params = new URLSearchParams({ provider })
+  if (provider === 'dashscope') params.set('region', region)
+  return request(`/settings/embedding-models?${params.toString()}`)
+}
+
+export async function getRerankModels(
+  provider: 'dashscope' | 'zhipu',
+  region: string,
+): Promise<{ provider: string; models: string[]; source: 'api' | 'documentation' }> {
+  const params = new URLSearchParams({ provider })
+  if (provider === 'dashscope') params.set('region', region)
+  return request(`/settings/rerank-models?${params.toString()}`)
+}
+
 export async function testConnection(
   service: 'llm' | 'embedding' | 'rerank',
 ): Promise<ConnectionTestResult> {

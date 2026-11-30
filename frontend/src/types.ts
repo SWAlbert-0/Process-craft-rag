@@ -94,6 +94,8 @@ export interface ApiErrorBody {
   }
 }
 
+export type ModelProvider = 'dashscope' | 'zhipu'
+
 export interface EditableSettings {
   llm_provider: string
   llm_base_url: string
@@ -101,11 +103,11 @@ export interface EditableSettings {
   llm_timeout_seconds: number
   model_max_retries: number
   llm_max_output_tokens: number
-  embedding_provider: string
+  embedding_provider: ModelProvider
   embedding_model: string
   embedding_dimensions: number
   embedding_batch_size: number
-  rerank_provider: string
+  rerank_provider: ModelProvider
   rerank_model: string
   dashscope_region: string
   chunk_target_chars: number
@@ -123,6 +125,7 @@ export interface EditableSettings {
 export interface RuntimeSettings extends EditableSettings {
   llm_api_key_configured: boolean
   dashscope_api_key_configured: boolean
+  zhipu_api_key_configured: boolean
   dashscope_workspace_configured: boolean
   runtime_override_active: boolean
 }
@@ -130,9 +133,11 @@ export interface RuntimeSettings extends EditableSettings {
 export interface SettingsUpdate extends Partial<EditableSettings> {
   llm_api_key?: string
   dashscope_api_key?: string
+  zhipu_api_key?: string
   dashscope_workspace_id?: string
   clear_llm_api_key?: boolean
   clear_dashscope_api_key?: boolean
+  clear_zhipu_api_key?: boolean
   clear_dashscope_workspace_id?: boolean
 }
 
