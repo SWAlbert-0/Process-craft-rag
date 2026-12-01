@@ -1,0 +1,81 @@
+{
+  "checked_at": "2026-12-01T15:13:44.102191+00:00",
+  "url": "http://localhost:8080",
+  "controlled_fixture": true,
+  "real_a6_cleanup": {
+    "document_id": "2105451f-8fe7-477a-82d9-94315388ddb5",
+    "api_delete_status": 204
+  },
+  "console_errors": [],
+  "page_errors": [],
+  "button_and_message": "passed",
+  "confirmation_and_delete": "passed",
+  "real_documents_after_cleanup": [
+    {
+      "id": "358c85b0-36c2-4719-bd63-e07657cadc97",
+      "name": "spc-and-lean-manufacturing.pdf",
+      "content_sha256": "aeaea9bf92c469ecb38e6bc154264855d3af0cbfd5f4f451915f4f17ea7df81c",
+      "size_bytes": 897830,
+      "page_count": 91,
+      "chunk_count": 178,
+      "status": "ready",
+      "failure_stage": null,
+      "failure_message": null,
+      "index_version_id": "9e3ec8ab-d586-4e28-a27c-fbf927a91f4a",
+      "task_id": "8d4aaa25-bb65-4fbe-ac52-81d663edc0a4",
+      "task_type": "ingest",
+      "task_status": "succeeded",
+      "stage": "published",
+      "attempts": 1,
+      "created_at": "2026-12-01T09:32:06.260319+00:00",
+      "updated_at": "2026-12-01T10:01:55.646249+00:00"
+    },
+    {
+      "id": "40aa9d97-7b6e-4eaa-9d52-dbe0cd8a782e",
+      "name": "manufacturing-processes-4-5.pdf",
+      "content_sha256": "edae9e3aa9f12dd0429aa8b15fcf36af748cb0c6eb693eafd90ea4fd930f73cf",
+      "size_bytes": 28107679,
+      "page_count": 236,
+      "chunk_count": 498,
+      "status": "ready",
+      "failure_stage": null,
+      "failure_message": null,
+      "index_version_id": "9e3ec8ab-d586-4e28-a27c-fbf927a91f4a",
+      "task_id": "605d569d-9e3c-4d25-a4c4-72ed774aa1b7",
+      "task_type": "ingest",
+      "task_status": "succeeded",
+      "stage": "published",
+      "attempts": 1,
+      "created_at": "2026-12-01T09:14:16.692396+00:00",
+      "updated_at": "2026-12-01T10:01:55.645969+00:00"
+    },
+    {
+      "id": "d6638f94-ff3d-49f6-9e28-fa5868a48abb",
+      "name": "nist-ams-400-1-on-machine-measurement.pdf",
+      "content_sha256": "e0fff763cdbc652ed87d02e65b15f1c6e099b40addd4b3e379225da499dcf165",
+      "size_bytes": 5117403,
+      "page_count": 69,
+      "chunk_count": 250,
+      "status": "ready",
+      "failure_stage": null,
+      "failure_message": null,
+      "index_version_id": "9e3ec8ab-d586-4e28-a27c-fbf927a91f4a",
+      "task_id": "c3200a8f-1b7e-40a3-a8fe-e6073af1793b",
+      "task_type": "reindex",
+      "task_status": "succeeded",
+      "stage": "published",
+      "attempts": 1,
+      "created_at": "2026-11-21T16:23:38.275961+00:00",
+      "updated_at": "2026-12-01T10:01:55.645660+00:00"
+    }
+  ],
+  "mobile": {
+    "widths": {
+      "viewport": 390,
+      "document": 390,
+      "body": 390
+    },
+    "horizontal_overflow": false
+  },
+  "status": "passed"
+}

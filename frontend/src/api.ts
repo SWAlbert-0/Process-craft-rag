@@ -51,7 +51,11 @@ export async function retryDocument(id: string): Promise<void> {
   await request(`/documents/${id}/retry`, { method: 'POST' })
 }
 
-export async function deleteFailedDocument(id: string): Promise<void> {
+export async function reindexDocument(id: string): Promise<void> {
+  await request(`/documents/${id}/reindex`, { method: 'POST' })
+}
+
+export async function deleteDocument(id: string): Promise<void> {
   await request(`/documents/${id}`, { method: 'DELETE' })
 }
 

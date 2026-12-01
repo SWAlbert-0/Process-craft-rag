@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.errors import AppError
-from app.models import Citation, Conversation, Message
+from app.models import Citation, Conversation, Document, Message
 from app.schemas import ConversationCreate, MessageRequest
 from app.services.embeddings import ModelServiceError
 from app.services.llm import ModelOutputError
@@ -20,7 +20,9 @@ def iso(value) -> str:
     return value.isoformat()
 
 
-def message_dict(message: Message, citations: list[Citation]) -> dict:
+def message_dict(
+    message: Message, citations: list[Citation], available_document_ids: set[str] | None = None
+) -> dict:
     return {
         "id": message.id,
         "conversation_id": message.conversation_id,
@@ -38,7 +40,8 @@ def message_dict(message: Message, citations: list[Citation]) -> dict:
                 "page_end": citation.page_end,
                 "excerpt": citation.excerpt,
                 "rerank_score": citation.rerank_score,
-                "source_available": True,
+                "source_available": available_document_ids is None
+                or citation.document_id in available_document_ids,
             }
             for citation in citations
         ],
@@ -87,12 +90,13 @@ def list_messages(conversation_id: str, db: Session = Depends(get_db)) -> dict:
         .where(Message.conversation_id == conversation_id)
         .order_by(Message.created_at)
     ).all()
+    available_document_ids = set(db.scalars(select(Document.id)).all())
     items = []
     for message in messages:
         citations = db.scalars(
             select(Citation).where(Citation.message_id == message.id).order_by(Citation.label)
         ).all()
-        items.append(message_dict(message, citations))
+        items.append(message_dict(message, citations, available_document_ids))
     return {"items": items, "total": len(items)}
 
 
@@ -120,7 +124,8 @@ async def create_message(
                 citations = db.scalars(
                     select(Citation).where(Citation.message_id == assistant.id)
                 ).all()
-                return message_dict(assistant, citations)
+                available_ids = set(db.scalars(select(Document.id)).all())
+                return message_dict(assistant, citations, available_ids)
 
     user_message = Message(
         conversation_id=conversation.id,

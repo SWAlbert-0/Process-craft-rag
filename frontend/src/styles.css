@@ -339,6 +339,22 @@ button:disabled {
   font-family: inherit;
 }
 
+.document-card .task-progress {
+  color: var(--accent-dark);
+  line-height: 1.55;
+}
+
+.document-actions {
+  flex-wrap: wrap;
+}
+
+.citation-body .source-unavailable {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
 .document-scope {
   margin-top: 10px;
   display: flex;

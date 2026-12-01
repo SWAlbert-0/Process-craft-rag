@@ -66,6 +66,30 @@ class QdrantStore:
             if offset is None:
                 return result
 
+    async def vectors_for_chunks(
+        self, collection: str, index_version_id: str, chunk_ids: list[str]
+    ) -> dict[str, list[float]]:
+        vectors: dict[str, list[float]] = {}
+        for start in range(0, len(chunk_ids), 256):
+            batch = chunk_ids[start : start + 256]
+            point_ids = [
+                str(uuid.uuid5(uuid.NAMESPACE_URL, f"{index_version_id}:{chunk_id}"))
+                for chunk_id in batch
+            ]
+            points = await self.client.retrieve(
+                collection_name=collection,
+                ids=point_ids,
+                with_payload=True,
+                with_vectors=True,
+            )
+            for point in points:
+                if point.payload and point.vector is not None:
+                    vectors[point.payload["chunk_id"]] = list(point.vector)
+        missing = set(chunk_ids) - vectors.keys()
+        if missing:
+            raise RuntimeError(f"可复用快照缺少 {len(missing)} 个分块向量")
+        return vectors
+
     async def search(
         self,
         collection: str,

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import Document, IndexVersion, KnowledgeBase
+from app.models import Document, IndexVersion, IndexVersionDocument, KnowledgeBase
 from app.services.bm25 import BM25Index
 from app.services.context import build_context
 from app.services.domain import Candidate, ContextItem
@@ -51,6 +51,20 @@ class RAGService:
             raise EmptyKnowledgeBaseError("当前没有可用的知识库快照")
         return version
 
+    def available_document_ids(self, db: Session, version: IndexVersion) -> list[str]:
+        document_ids = db.scalars(
+            select(Document.id)
+            .join(IndexVersionDocument, IndexVersionDocument.document_id == Document.id)
+            .where(
+                IndexVersionDocument.index_version_id == version.id,
+                Document.status == "ready",
+            )
+            .order_by(Document.created_at, Document.id)
+        ).all()
+        if not document_ids:
+            raise EmptyKnowledgeBaseError("当前没有可检索文档，请等待索引完成或重新导入")
+        return list(document_ids)
+
     def validate_document_filter(
         self, db: Session, version: IndexVersion, document_ids: list[str] | None
     ) -> list[str] | None:
@@ -64,7 +78,7 @@ class RAGService:
             for document in documents
         ):
             raise DocumentNotReadyError("检索范围包含不存在或尚未就绪的文档")
-        return list(set(document_ids))
+        return sorted(set(document_ids))
 
     async def _retrieve(
         self, question: str, version: IndexVersion, document_ids: list[str] | None
@@ -122,7 +136,8 @@ class RAGService:
         document_ids: list[str] | None = None,
     ) -> RAGResult:
         version = self.active_version(db)
-        document_ids = self.validate_document_filter(db, version, document_ids)
+        available_ids = self.available_document_ids(db, version)
+        document_ids = self.validate_document_filter(db, version, document_ids) or available_ids
         items, diagnostics = await self._retrieve(question, version, document_ids)
         llm = LLMClient(self.settings)
         started = time.perf_counter()

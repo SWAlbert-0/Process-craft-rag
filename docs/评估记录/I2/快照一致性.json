@@ -1,0 +1,51 @@
+{
+  "verified_at": "2026-12-01T15:28:46.842738+00:00",
+  "migration": "9c4e28f61a72",
+  "active_index_version_id": "1b1da8bd-1cc8-4abf-b8d1-e5ae0efd3dc0",
+  "qdrant_collection": "kb_default__iv_1b1da8bd-1cc8-4abf-b8d1-e5ae0efd3dc0",
+  "chunk_counts": {
+    "sqlite": 926,
+    "qdrant": 926,
+    "bm25": 926
+  },
+  "chunk_id_sets_equal": true,
+  "configuration": {
+    "parser_version": "pymupdf-pages-v1",
+    "chunking_version": "paragraph-recursive-v1",
+    "chunk_target_chars": 900,
+    "chunk_overlap_chars": 120,
+    "chunk_min_chars": 120,
+    "embedding_provider": "zhipu",
+    "embedding_model": "embedding-3",
+    "embedding_dimensions": 1024
+  },
+  "documents": [
+    {
+      "id": "d6638f94-ff3d-49f6-9e28-fa5868a48abb",
+      "name": "nist-ams-400-1-on-machine-measurement.pdf",
+      "content_sha256": "e0fff763cdbc652ed87d02e65b15f1c6e099b40addd4b3e379225da499dcf165",
+      "status": "ready",
+      "page_count": 69,
+      "chunk_count": 250,
+      "index_version_id": "1b1da8bd-1cc8-4abf-b8d1-e5ae0efd3dc0"
+    },
+    {
+      "id": "40aa9d97-7b6e-4eaa-9d52-dbe0cd8a782e",
+      "name": "manufacturing-processes-4-5.pdf",
+      "content_sha256": "edae9e3aa9f12dd0429aa8b15fcf36af748cb0c6eb693eafd90ea4fd930f73cf",
+      "status": "ready",
+      "page_count": 236,
+      "chunk_count": 498,
+      "index_version_id": "1b1da8bd-1cc8-4abf-b8d1-e5ae0efd3dc0"
+    },
+    {
+      "id": "d5f3d46c-4178-4a0d-aea3-4ec2c4e07c43",
+      "name": "spc-and-lean-manufacturing.pdf",
+      "content_sha256": "aeaea9bf92c469ecb38e6bc154264855d3af0cbfd5f4f451915f4f17ea7df81c",
+      "status": "ready",
+      "page_count": 91,
+      "chunk_count": 178,
+      "index_version_id": "1b1da8bd-1cc8-4abf-b8d1-e5ae0efd3dc0"
+    }
+  ]
+}
