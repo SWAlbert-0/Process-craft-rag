@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     max_upload_mb: int = 50
     max_pdf_pages: int = 400
+    task_max_attempts: int = Field(default=3, ge=1, le=10)
+    retired_index_retention_seconds: int = Field(default=300, ge=0, le=86400)
 
     llm_provider: str = "deepseek"
     llm_base_url: str = "https://api.deepseek.com"

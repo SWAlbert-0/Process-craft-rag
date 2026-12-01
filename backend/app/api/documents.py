@@ -12,7 +12,14 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.errors import AppError
-from app.models import Chunk, Document, IndexVersion, IngestionTask
+from app.models import (
+    Chunk,
+    Document,
+    IndexVersion,
+    IndexVersionDocument,
+    IngestionTask,
+    KnowledgeBase,
+)
 from app.services.vector_store import QdrantStore
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -27,7 +34,15 @@ def iso(value) -> str | None:
     return value.isoformat()
 
 
-def document_dict(document: Document) -> dict:
+def latest_task(db: Session, document_id: str) -> IngestionTask | None:
+    return db.scalar(
+        select(IngestionTask)
+        .where(IngestionTask.document_id == document_id)
+        .order_by(IngestionTask.created_at.desc(), IngestionTask.id.desc())
+    )
+
+
+def document_dict(document: Document, task: IngestionTask | None = None) -> dict:
     return {
         "id": document.id,
         "name": document.name,
@@ -39,9 +54,25 @@ def document_dict(document: Document) -> dict:
         "failure_stage": document.failure_stage,
         "failure_message": document.failure_message,
         "index_version_id": document.index_version_id,
+        "task_id": task.id if task else None,
+        "task_type": task.task_type if task else None,
+        "task_status": task.status if task else None,
+        "stage": task.stage if task else None,
+        "attempts": task.attempts if task else 0,
         "created_at": iso(document.created_at),
         "updated_at": iso(document.updated_at),
     }
+
+
+def ensure_no_active_task(db: Session, document_id: str) -> None:
+    active = db.scalar(
+        select(IngestionTask).where(
+            IngestionTask.document_id == document_id,
+            IngestionTask.status.in_(["queued", "running"]),
+        )
+    )
+    if active:
+        raise AppError(409, "DOCUMENT_BUSY", "文档已有处理中的任务，请等待完成")
 
 
 @router.post("")
@@ -128,8 +159,18 @@ def list_documents(
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
+    tasks = db.scalars(
+        select(IngestionTask)
+        .where(IngestionTask.document_id.in_([document.id for document in documents]))
+        .order_by(IngestionTask.created_at.desc(), IngestionTask.id.desc())
+    ).all() if documents else []
+    task_by_document = {}
+    for task in tasks:
+        task_by_document.setdefault(task.document_id, task)
     return {
-        "items": [document_dict(document) for document in documents],
+        "items": [
+            document_dict(document, task_by_document.get(document.id)) for document in documents
+        ],
         "page": page,
         "page_size": page_size,
         "total": total,
@@ -141,16 +182,28 @@ def get_document(document_id: str, db: Session = Depends(get_db)) -> dict:
     document = db.get(Document, document_id)
     if not document:
         raise AppError(404, "NOT_FOUND", "文档不存在")
-    task = db.scalar(
-        select(IngestionTask)
-        .where(IngestionTask.document_id == document.id)
-        .order_by(IngestionTask.created_at.desc())
+    task = latest_task(db, document.id)
+    return document_dict(document, task)
+
+
+@router.post("/{document_id}/reindex")
+def reindex_document(
+    document_id: str,
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    document = db.get(Document, document_id)
+    if not document:
+        raise AppError(404, "NOT_FOUND", "文档不存在")
+    if document.status != "ready":
+        raise AppError(409, "DOCUMENT_NOT_READY", "只有可检索文档可以重建索引")
+    ensure_no_active_task(db, document.id)
+    task = IngestionTask(document_id=document.id, task_type="reindex")
+    db.add(task)
+    db.commit()
+    return JSONResponse(
+        status_code=202,
+        content={"document": document_dict(document, task), "task_id": task.id},
     )
-    return {
-        **document_dict(document),
-        "task_id": task.id if task else None,
-        "stage": task.stage if task else None,
-    }
 
 
 @router.post("/{document_id}/retry")
@@ -162,24 +215,38 @@ def retry_document(
     document = db.get(Document, document_id)
     if not document:
         raise AppError(404, "NOT_FOUND", "文档不存在")
-    if document.status != "failed":
-        raise AppError(409, "DOCUMENT_NOT_READY", "只有处理失败的文档可以重试")
-    if not (settings.data_dir / "documents" / document.storage_key).is_file():
+    ensure_no_active_task(db, document.id)
+    previous = latest_task(db, document.id)
+    if not previous or previous.status != "failed":
+        raise AppError(409, "DOCUMENT_NOT_READY", "当前文档没有可重试的失败任务")
+    task_type = previous.task_type
+    valid_status = (
+        (task_type == "ingest" and document.status == "failed")
+        or (task_type == "reindex" and document.status == "ready")
+        or (task_type == "delete" and document.status == "deleting")
+    )
+    if not valid_status:
+        raise AppError(409, "DOCUMENT_NOT_READY", "文档状态与失败任务不匹配")
+    if task_type != "delete" and not (
+        settings.data_dir / "documents" / document.storage_key
+    ).is_file():
         raise AppError(409, "DOCUMENT_NOT_READY", "原始文件不可用，无法重试")
-    document.status = "pending"
+    document.status = "deleting" if task_type == "delete" else (
+        "ready" if task_type == "reindex" else "pending"
+    )
     document.failure_stage = None
     document.failure_message = None
-    task = IngestionTask(document_id=document.id)
+    task = IngestionTask(document_id=document.id, task_type=task_type)
     db.add(task)
     db.commit()
     return JSONResponse(
         status_code=202,
-        content={"document": document_dict(document), "task_id": task.id},
+        content={"document": document_dict(document, task), "task_id": task.id},
     )
 
 
-@router.delete("/{document_id}", status_code=204)
-async def delete_failed_document(
+@router.delete("/{document_id}")
+async def delete_document(
     document_id: str,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -187,10 +254,40 @@ async def delete_failed_document(
     document = db.get(Document, document_id)
     if not document:
         raise AppError(404, "NOT_FOUND", "文档不存在")
-    if document.status != "failed":
-        raise AppError(409, "DOCUMENT_NOT_READY", "当前仅允许直接删除失败记录")
-    if document.index_version_id:
-        raise AppError(409, "DOCUMENT_NOT_READY", "文档仍关联已发布快照，不能直接删除")
+    if document.status == "ready":
+        ensure_no_active_task(db, document.id)
+        document.status = "deleting"
+        document.failure_stage = None
+        document.failure_message = None
+        task = IngestionTask(document_id=document.id, task_type="delete")
+        db.add(task)
+        db.commit()
+        return JSONResponse(
+            status_code=202,
+            content={"document": document_dict(document, task), "task_id": task.id},
+        )
+    legacy_cleanup = False
+    if document.status == "deleting":
+        previous = latest_task(db, document.id)
+        active_membership = db.scalar(
+            select(IndexVersionDocument.document_id)
+            .join(
+                KnowledgeBase,
+                KnowledgeBase.active_index_version_id == IndexVersionDocument.index_version_id,
+            )
+            .where(IndexVersionDocument.document_id == document.id)
+        )
+        legacy_cleanup = (
+            document.index_version_id is None
+            and previous is not None
+            and previous.task_type == "ingest"
+            and previous.status == "failed"
+            and active_membership is None
+        )
+        if legacy_cleanup:
+            ensure_no_active_task(db, document.id)
+    if document.status != "failed" and not legacy_cleanup:
+        raise AppError(409, "DOCUMENT_NOT_READY", "处理中或删除中的文档不能重复删除")
 
     versions = db.scalars(
         select(IndexVersion)
@@ -204,15 +301,22 @@ async def delete_failed_document(
         for version in versions:
             await store.delete(version.qdrant_collection)
     except Exception as exc:
-        document.status = "failed"
+        document.status = "deleting" if legacy_cleanup else "failed"
         db.commit()
         raise AppError(503, "RETRIEVAL_FAILED", "暂存索引清理失败，请稍后重试") from exc
     finally:
         await store.close()
 
+    version_ids = [version.id for version in versions]
+    if version_ids:
+        db.execute(delete(Chunk).where(Chunk.index_version_id.in_(version_ids)))
+        db.execute(
+            delete(IndexVersionDocument).where(
+                IndexVersionDocument.index_version_id.in_(version_ids)
+            )
+        )
+        db.execute(delete(IndexVersion).where(IndexVersion.id.in_(version_ids)))
     db.execute(delete(IngestionTask).where(IngestionTask.document_id == document.id))
-    for version in versions:
-        db.delete(version)
     db.delete(document)
     db.commit()
 
@@ -292,9 +396,11 @@ def get_task(task_id: str, db: Session = Depends(get_db)) -> dict:
         "id": task.id,
         "document_id": task.document_id,
         "index_version_id": task.index_version_id,
+        "task_type": task.task_type,
         "status": task.status,
         "stage": task.stage,
         "attempts": task.attempts,
+        "checkpoint": task.checkpoint or {},
         "error_code": task.error_code,
         "error_message": task.error_message,
         "created_at": iso(task.created_at),

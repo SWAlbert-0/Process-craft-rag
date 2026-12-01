@@ -9,7 +9,11 @@ export interface DocumentItem {
   failure_stage: string | null
   failure_message: string | null
   index_version_id: string | null
-  stage?: string
+  task_id: string | null
+  task_type: 'ingest' | 'reindex' | 'delete' | null
+  task_status: 'queued' | 'running' | 'succeeded' | 'failed' | null
+  stage: string | null
+  attempts: number
 }
 
 export interface Citation {

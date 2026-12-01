@@ -5,9 +5,10 @@ import SettingsView from './SettingsView.vue'
 import {
   askQuestion,
   createConversation,
-  deleteFailedDocument,
+  deleteDocument,
   health,
   listDocuments,
+  reindexDocument,
   retryDocument,
   uploadDocument,
 } from './api'
@@ -42,7 +43,11 @@ let pollDelay = 1200
 
 const readyDocuments = computed(() => documents.value.filter((item) => item.status === 'ready'))
 const processing = computed(() =>
-  documents.value.some((item) => ['pending', 'parsing', 'indexing'].includes(item.status)),
+  documents.value.some(
+    (item) =>
+      ['pending', 'parsing', 'indexing', 'deleting'].includes(item.status) ||
+      ['queued', 'running'].includes(item.task_status || ''),
+  ),
 )
 const canAsk = computed(
   () => question.value.trim().length > 0 && readyDocuments.value.length > 0 && !asking.value,
@@ -86,6 +91,30 @@ function statusLabel(status: DocumentItem['status']): string {
     deleting: '正在删除',
   }
   return labels[status]
+}
+
+function taskLabel(item: DocumentItem): string {
+  if (item.task_status === 'failed') {
+    if (item.task_type === 'delete') return '删除清理失败，可重试'
+    if (item.task_type === 'reindex') return '本次重建失败，旧索引继续服务'
+    if (item.status === 'deleting') return '历史入库失败，可清理异常记录'
+    return '本次入库失败，可重试或删除记录'
+  }
+  const stages: Record<string, string> = {
+    queued: '等待后台任务',
+    file_check: '检查原始文件',
+    recovering: '恢复中断任务',
+    parsing: '解析与分块',
+    embedding: '计算新增向量',
+    indexing: '构建新快照',
+    publishing: '一致性核查与发布',
+    deleting_source: '清理原文与旧索引',
+  }
+  return stages[item.stage || ''] || '后台处理中'
+}
+
+function taskActive(item: DocumentItem): boolean {
+  return ['queued', 'running'].includes(item.task_status || '')
 }
 
 function formatBytes(bytes: number): string {
@@ -168,7 +197,7 @@ async function handleFile(event: Event) {
   }
 }
 
-async function retryFailedDocument(item: DocumentItem) {
+async function retryDocumentAction(item: DocumentItem) {
   if (documentBusy.value.includes(item.id)) return
   documentBusy.value.push(item.id)
   errorMessage.value = ''
@@ -185,15 +214,44 @@ async function retryFailedDocument(item: DocumentItem) {
   }
 }
 
-async function removeFailedDocument(item: DocumentItem) {
-  if (!window.confirm(`删除“${item.name}”的失败记录及暂存数据？此操作不会影响已发布快照。`)) return
+async function rebuildDocument(item: DocumentItem) {
+  if (documentBusy.value.includes(item.id)) return
+  if (!window.confirm(`为“${item.name}”重建完整知识库快照？\n构建期间当前索引继续服务，成功后自动切换。`)) return
   documentBusy.value.push(item.id)
   errorMessage.value = ''
   try {
-    await deleteFailedDocument(item.id)
-    selectedDocuments.value = selectedDocuments.value.filter((id) => id !== item.id)
-    ElMessage.success('失败记录已删除')
+    await reindexDocument(item.id)
+    ElMessage.success('重建任务已排队，当前版本仍可检索')
+    pollDelay = 1200
     await refreshDocuments()
+    schedulePoll()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '重建任务创建失败'
+  } finally {
+    documentBusy.value = documentBusy.value.filter((id) => id !== item.id)
+  }
+}
+
+async function removeDocument(item: DocumentItem) {
+  const published = item.status === 'ready'
+  const legacyCleanup = item.status === 'deleting' && item.task_type === 'ingest'
+  const message = published
+    ? `删除“${item.name}”及其原文和索引？\n文档将立即退出新检索；历史回答仅保留引用快照。`
+    : legacyCleanup
+      ? `清理“${item.name}”的异常记录及暂存数据？此操作不会影响已发布快照。`
+      : `删除“${item.name}”的失败记录及暂存数据？此操作不会影响已发布快照。`
+  if (!window.confirm(message)) return
+  documentBusy.value.push(item.id)
+  errorMessage.value = ''
+  try {
+    await deleteDocument(item.id)
+    selectedDocuments.value = selectedDocuments.value.filter((id) => id !== item.id)
+    ElMessage.success(
+      published ? '删除任务已排队，文档已退出新检索' : legacyCleanup ? '异常记录已清理' : '失败记录已删除',
+    )
+    pollDelay = 1200
+    await refreshDocuments()
+    schedulePoll()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '删除失败'
   } finally {
@@ -268,7 +326,7 @@ onUnmounted(() => {
         <button :class="{ active: view === 'settings' }" @click="view = 'settings'">设置</button>
       </nav>
       <div class="topbar-meta">
-        <span class="iteration-badge">I1 · 核心链路</span>
+        <span class="iteration-badge">I2 · 知识库管理</span>
         <span class="service-state" :class="{ online: serviceReady }">
           <i />{{ serviceReady ? '服务已连接' : '等待服务' }}
         </span>
@@ -316,19 +374,58 @@ onUnmounted(() => {
             <div class="document-status-line">
               <span class="status-dot" />
               {{ statusLabel(item.status) }}
-              <span v-if="item.status === 'ready'" class="document-check">已核查</span>
+              <span v-if="item.status === 'ready'" class="document-check">
+                {{ taskActive(item) && item.task_type === 'reindex' ? '旧版服务中' : '已发布' }}
+              </span>
             </div>
             <h3 :title="item.name">{{ item.name }}</h3>
-            <p v-if="item.status === 'ready'">{{ item.page_count }} 页 · {{ item.chunk_count }} 个分块</p>
-            <p v-else-if="item.status === 'failed'" class="failure-copy">{{ item.failure_message }}</p>
-            <p v-else>后台处理中，请稍候</p>
+            <p v-if="item.status === 'ready'">
+              {{ item.page_count }} 页 · {{ item.chunk_count }} 块 · {{ formatBytes(item.size_bytes) }}
+            </p>
+            <p v-if="taskActive(item) || item.task_status === 'failed'" class="task-progress">
+              {{ taskLabel(item) }}<span v-if="taskActive(item)"> · 第 {{ item.attempts }} 次尝试</span>
+            </p>
+            <p v-if="item.failure_message" class="failure-copy">{{ item.failure_message }}</p>
+            <p v-else-if="!['ready', 'failed'].includes(item.status) && !taskActive(item)">
+              后台处理中，请稍候
+            </p>
             <label v-if="item.status === 'ready'" class="document-scope">
               <input v-model="selectedDocuments" type="checkbox" :value="item.id" />
               限定在本次检索范围
             </label>
+            <div v-if="item.status === 'ready'" class="document-actions">
+              <button
+                v-if="item.task_status === 'failed' && item.task_type === 'reindex'"
+                :disabled="documentBusy.includes(item.id)"
+                @click="retryDocumentAction(item)"
+              >重试重建</button>
+              <button
+                v-else
+                :disabled="taskActive(item) || documentBusy.includes(item.id)"
+                @click="rebuildDocument(item)"
+              >重建索引</button>
+              <button
+                class="danger-action"
+                :disabled="taskActive(item) || documentBusy.includes(item.id)"
+                @click="removeDocument(item)"
+              >删除</button>
+            </div>
             <div v-else-if="item.status === 'failed'" class="document-actions">
-              <button :disabled="documentBusy.includes(item.id)" @click="retryFailedDocument(item)">重试解析</button>
-              <button class="danger-action" :disabled="documentBusy.includes(item.id)" @click="removeFailedDocument(item)">删除记录</button>
+              <button :disabled="documentBusy.includes(item.id)" @click="retryDocumentAction(item)">重试解析</button>
+              <button class="danger-action" :disabled="documentBusy.includes(item.id)" @click="removeDocument(item)">删除记录</button>
+            </div>
+            <div v-else-if="item.status === 'deleting' && item.task_status === 'failed'" class="document-actions">
+              <button
+                v-if="item.task_type === 'delete'"
+                :disabled="documentBusy.includes(item.id)"
+                @click="retryDocumentAction(item)"
+              >重试删除</button>
+              <button
+                v-else-if="item.task_type === 'ingest' && !item.index_version_id"
+                class="danger-action"
+                :disabled="documentBusy.includes(item.id)"
+                @click="removeDocument(item)"
+              >清理异常记录</button>
             </div>
           </article>
         </div>
@@ -347,7 +444,7 @@ onUnmounted(() => {
             <h1>RAG生成</h1>
             <p>围绕已入库资料提问，逐条核对文档名、物理页码与检索原文。</p>
           </div>
-          <span class="snapshot-label">版本化索引 · 引用可溯源</span>
+          <span class="snapshot-label">不可变快照 · 重建不中断 · 引用可溯源</span>
         </div>
 
         <div class="question-console">
@@ -516,10 +613,14 @@ onUnmounted(() => {
                 <p class="page-label">{{ pageRange(citation) }}</p>
                 <blockquote>{{ citation.excerpt }}</blockquote>
                 <a
+                  v-if="citation.source_available"
                   :href="`/api/v1/documents/${citation.document_id}/content#page=${citation.page_start}`"
                   target="_blank"
                   rel="noopener"
                 >打开原始 PDF 对应页 <span>↗</span></a>
+                <p v-else class="source-unavailable">
+                  原始文档已删除，以上内容为回答生成时保存的引用快照。
+                </p>
               </div>
             </article>
           </aside>
@@ -542,7 +643,7 @@ onUnmounted(() => {
     <SettingsView v-else />
 
     <footer class="app-footer">
-      <span>PROCESS CRAFT RAG · I1</span>
+      <span>PROCESS CRAFT RAG · I2</span>
       <p>输出仅供工艺人员审核，不直接下发机床或替代正式工艺规程。</p>
     </footer>
   </div>

@@ -55,8 +55,10 @@ class IndexVersion(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(20), default="building")
     parser_version: Mapped[str] = mapped_column(String(100))
     chunking_version: Mapped[str] = mapped_column(String(100))
+    embedding_provider: Mapped[str] = mapped_column(String(50), default="dashscope")
     embedding_model: Mapped[str] = mapped_column(String(200))
     embedding_dimension: Mapped[int] = mapped_column(Integer)
+    configuration: Mapped[dict] = mapped_column(JSON, default=dict)
     qdrant_collection: Mapped[str] = mapped_column(String(150), unique=True)
     bm25_path: Mapped[str] = mapped_column(String(500))
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -96,7 +98,9 @@ class IngestionTask(TimestampMixin, Base):
     __tablename__ = "ingestion_tasks"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
-    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    document_id: Mapped[str | None] = mapped_column(
+        ForeignKey("documents.id"), nullable=True, index=True
+    )
     index_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     task_type: Mapped[str] = mapped_column(String(20), default="ingest")
     status: Mapped[str] = mapped_column(String(20), default="queued", index=True)

@@ -3,30 +3,50 @@ skinparam shadowing false
 skinparam defaultFontName "Microsoft YaHei"
 skinparam dpi 150
 start
-:管理员上传 PDF;
-:校验类型、大小与内容哈希;
-if (文件合法且未重复?) then (是)
-  :创建文档与持久任务;
-  :按页解析文本并保留页码;
-  :清洗与结构感知分块;
-  :批量生成向量;
-  fork
-    :写入暂存 Qdrant 集合;
-  fork again
-    :构建暂存 BM25 索引;
-  end fork
-  if (两路索引一致且完整?) then (是)
-    :原子发布活动索引版本;
-  else (否)
-    :记录失败阶段与脱敏原因;
-    :等待从安全阶段重试;
-    stop
+:管理员上传、重建或删除 PDF 文档;
+if (上传文件合法且内容未重复?) then (是)
+  :创建 ingest/reindex/delete 持久任务;
+  :Worker 领取任务并记录尝试次数;
+  if (任务类型为 delete?) then (是)
+    :文档标记为 DELETING;
+    :新检索立即排除该文档;
+  else (入库或重建)
+    :已有 READY 文档继续由旧快照服务;
   endif
+  :确定新快照的完整文档集合;
+  if (删除后文档集合为空?) then (是)
+    :活动版本指针置空;
+  else (否)
+    while (还有文档未处理?) is (是)
+      if (配置指纹一致且文档未变化?) then (是)
+        :复用旧分块、解析数据和 Qdrant 向量;
+      else (否)
+        :按页解析并保留物理页码;
+        :清洗与结构感知分块;
+        :批量生成向量;
+      endif
+    endwhile
+    :写入暂存 Qdrant 集合;
+    :按新快照全部块重建 BM25;
+    if (SQLite、Qdrant、BM25 的 ID 一致?) then (是)
+      :原子发布活动索引版本;
+      :快照内文档统一指向新版本;
+    else (否)
+      :记录失败阶段与脱敏原因;
+      :保留旧活动快照，等待重试;
+      stop
+    endif
+  endif
+  if (任务类型为 delete?) then (是)
+    :删除原文、文档记录与关联旧索引;
+    :保留任务历史并将 document_id 置空;
+  else (入库或重建)
+    :任务标记为 SUCCEEDED / PUBLISHED;
+  endif
+  :按保留期清理退役快照;
+  stop
 else (否)
   :返回校验错误或重复提示;
   stop
 endif
-:文档状态置为 READY;
-:开放混合检索;
-stop
 @enduml
